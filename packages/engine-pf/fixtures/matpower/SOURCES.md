@@ -1,5 +1,8 @@
 # Parity fixture provenance (AC-7)
 
+> Consolidated per-fixture provenance record (sources, lineage, reference
+> solutions, known reference defects): see `PROVENANCE.md` in this directory.
+
 Byte-identical copies of the verbatim MATPOWER distribution files in
 `packages/io/test/fixtures/matpower/` (see that directory's SOURCES.md for the
 retrieval table: MATPOWER `master` `data/` directory via raw.githubusercontent.com,

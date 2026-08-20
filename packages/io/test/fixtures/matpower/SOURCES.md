@@ -1,5 +1,9 @@
 # MATPOWER fixture provenance
 
+> Consolidated per-fixture provenance record (sources, lineage, reference
+> solutions, known reference defects): see
+> `packages/engine-pf/fixtures/matpower/PROVENANCE.md`.
+
 Verbatim, unmodified files from the MATPOWER distribution (`data/` directory,
 `master` branch). Retrieved 2026-08-19 via raw.githubusercontent.com.
 
