@@ -39,7 +39,11 @@ importers:
 
   packages/schema: {}
 
-  packages/solver-port: {}
+  packages/solver-port:
+    dependencies:
+      '@gridlab/schema':
+        specifier: workspace:*
+        version: link:../schema
 
 packages:
 
