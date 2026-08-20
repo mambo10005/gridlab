@@ -7,4 +7,6 @@ export {
   type AcQLimitInfo,
 } from "./solveAcPf.js";
 
+export { solveDcPf } from "./solveDcPf.js";
+
 export const packageName = "@gridlab/engine-pf";
