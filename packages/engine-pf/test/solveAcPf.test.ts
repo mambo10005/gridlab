@@ -4,6 +4,17 @@ import { describe, expect, it } from "vitest";
 import { importMatpower } from "@gridlab/io";
 import type { Case } from "@gridlab/schema";
 import { solveAcPf } from "../src/index.js";
+import {
+  GATE_MVA,
+  branchBlocks,
+  cAdd,
+  cConj,
+  cMul,
+  cPolar,
+  calculatedInjection,
+  checkAcParity,
+  checkAcSelfConsistency,
+} from "../src/parity.js";
 
 /**
  * AC-NR parity suite (W1-R5 / AC-4, Node stage; the browser stage re-runs it
@@ -55,178 +66,18 @@ import { solveAcPf } from "../src/index.js";
  * rotation is not part of the operating point).
  */
 
-const VM_TOL_PU = 2e-3;
-const VA_TOL_DEG = 0.5;
-/** Reference-quality gate threshold (see header), MVA. */
-const GATE_MVA = 5;
+
+// Bands (VM_TOL_PU / VA_TOL_DEG), the 5-MVA gate, the dense complex reference
+// arithmetic, and the per-case verdict runners were extracted VERBATIM to
+// ../src/parity.ts in S8 so the browser harness (e2e/) runs the exact same
+// checks on the built engine bundle — one implementation, two runtimes. This
+// suite asserts on those shared verdicts.
 
 function fixtureText(name: string): string {
   return readFileSync(
     fileURLToPath(new URL(`../fixtures/matpower/${name}.m`, import.meta.url)),
     "utf8",
   );
-}
-
-/** Stored VM/VA reference columns, straight from the verbatim mpc.bus matrix. */
-function storedSolution(source: string): Map<string, { vm: number; va: number }> {
-  const open = /mpc\.bus\s*=\s*\[/.exec(source);
-  if (open === null) throw new Error("mpc.bus not found");
-  const start = open.index + open[0].length;
-  const body = source.slice(start, source.indexOf("]", start));
-  const out = new Map<string, { vm: number; va: number }>();
-  for (const raw of body.split(";")) {
-    const tokens = raw.replace(/%[^\n]*/g, "").trim().split(/\s+/).filter((t) => t.length > 0);
-    if (tokens.length === 0) continue;
-    // Columns per caseformat.m: bus_i(1) ... Vm(8) Va(9), 1-based.
-    out.set(tokens[0]!, { vm: Number(tokens[7]), va: Number(tokens[8]) });
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// Independent dense complex reference implementation (test-only). Used to
-// cross-check the engine's sparse polar formulation: same MATPOWER branch
-// model, entirely different arithmetic path.
-// ---------------------------------------------------------------------------
-
-interface Cx {
-  re: number;
-  im: number;
-}
-const cx = (re: number, im: number): Cx => ({ re, im });
-const cAdd = (a: Cx, b: Cx): Cx => cx(a.re + b.re, a.im + b.im);
-const cSub = (a: Cx, b: Cx): Cx => cx(a.re - b.re, a.im - b.im);
-const cMul = (a: Cx, b: Cx): Cx => cx(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
-const cConj = (a: Cx): Cx => cx(a.re, -a.im);
-const cDiv = (a: Cx, b: Cx): Cx => {
-  const d = b.re * b.re + b.im * b.im;
-  return cx((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d);
-};
-const cPolar = (mag: number, angRad: number): Cx => cx(mag * Math.cos(angRad), mag * Math.sin(angRad));
-
-/** Per-branch two-port admittance blocks, MATPOWER model (fixed tap + shift). */
-function branchBlocks(branch: Case["branches"][number]): { yff: Cx; yft: Cx; ytf: Cx; ytt: Cx } {
-  const ys = cDiv(cx(1, 0), cx(branch.r, branch.x));
-  const ych = cx(0, branch.b / 2);
-  const t = branch.tapRatio ?? 1;
-  const shift = ((branch.phaseShiftDeg ?? 0) * Math.PI) / 180;
-  const a = cPolar(t, shift);
-  const ySum = cAdd(ys, ych);
-  return {
-    yff: cx(ySum.re / (t * t), ySum.im / (t * t)),
-    yft: cDiv(cx(-ys.re, -ys.im), cConj(a)),
-    ytf: cDiv(cx(-ys.re, -ys.im), a),
-    ytt: ySum,
-  };
-}
-
-function denseYbus(c: Case): { y: Cx[][]; indexOf: Map<string, number> } {
-  const indexOf = new Map(c.buses.map((b, i) => [b.id, i] as const));
-  const n = c.buses.length;
-  const y: Cx[][] = Array.from({ length: n }, () => Array.from({ length: n }, () => cx(0, 0)));
-  for (const branch of c.branches) {
-    if (branch.status !== 1) continue;
-    const f = indexOf.get(branch.from)!;
-    const t = indexOf.get(branch.to)!;
-    const { yff, yft, ytf, ytt } = branchBlocks(branch);
-    y[f]![f] = cAdd(y[f]![f]!, yff);
-    y[f]![t] = cAdd(y[f]![t]!, yft);
-    y[t]![f] = cAdd(y[t]![f]!, ytf);
-    y[t]![t] = cAdd(y[t]![t]!, ytt);
-  }
-  for (const shunt of c.shunts) {
-    const k = indexOf.get(shunt.bus)!;
-    y[k]![k] = cAdd(y[k]![k]!, cx(shunt.gsMW / c.baseMVA, shunt.bsMVAr / c.baseMVA));
-  }
-  return { y, indexOf };
-}
-
-/** Net specified injection per bus, pu: in-service gens minus loads. */
-function specifiedInjection(c: Case): Map<string, Cx> {
-  const s = new Map<string, Cx>(c.buses.map((b) => [b.id, cx(0, 0)]));
-  for (const g of c.generators) {
-    if (g.status !== 1) continue;
-    s.set(g.bus, cAdd(s.get(g.bus)!, cx(g.pMW / c.baseMVA, g.qMVAr / c.baseMVA)));
-  }
-  for (const l of c.loads) {
-    s.set(l.bus, cSub(s.get(l.bus)!, cx(l.pMW / c.baseMVA, l.qMVAr / c.baseMVA)));
-  }
-  return s;
-}
-
-/** S_i = V_i * conj(sum_j Y_ij V_j), dense complex, pu. */
-function calculatedInjection(
-  c: Case,
-  vmByBus: Map<string, number>,
-  vaDegByBus: Map<string, number>,
-): Map<string, Cx> {
-  const { y, indexOf } = denseYbus(c);
-  const v = c.buses.map((b) => cPolar(vmByBus.get(b.id)!, (vaDegByBus.get(b.id)! * Math.PI) / 180));
-  const out = new Map<string, Cx>();
-  for (const bus of c.buses) {
-    const i = indexOf.get(bus.id)!;
-    let sum = cx(0, 0);
-    for (let j = 0; j < v.length; j++) sum = cAdd(sum, cMul(y[i]![j]!, v[j]!));
-    out.set(bus.id, cMul(v[i]!, cConj(sum)));
-  }
-  return out;
-}
-
-/**
- * Engine-independent physics check: at the returned voltages, the network
- * equations must balance the specified injections — P at every non-slack bus,
- * Q at every PQ bus (buses whose |V| the engine held as PV keep Q free; the
- * slack keeps both free). A wrong Y-bus, wrong mismatch, or fudged result
- * cannot pass this, because it is recomputed densely from the Case alone.
- */
-function assertSelfConsistent(c: Case, result: ReturnType<typeof solveAcPf>, tolPu: number): void {
-  const vm = new Map(result.busVoltages.map((b) => [b.bus, b.vmPu]));
-  const va = new Map(result.busVoltages.map((b) => [b.bus, b.vaDeg]));
-  const sCalc = calculatedInjection(c, vm, va);
-  const sSpec = specifiedInjection(c);
-  const pvBuses = new Set(
-    c.buses
-      .filter((b) => b.type === "pv" && c.generators.some((g) => g.bus === b.id && g.status === 1))
-      .map((b) => b.id),
-  );
-  // Buses pinned at a Q limit inject the limit, not the generators' scheduled
-  // Q — their reactive balance is asserted by the enforcement tests instead.
-  for (const id of result.qLimits?.limitedBuses ?? []) pvBuses.add(id);
-  for (const bus of c.buses) {
-    if (bus.type === "slack") continue;
-    const dp = Math.abs(sCalc.get(bus.id)!.re - sSpec.get(bus.id)!.re);
-    expect(dp, `P mismatch at bus ${bus.id}`).toBeLessThan(tolPu);
-    if (!pvBuses.has(bus.id)) {
-      const dq = Math.abs(sCalc.get(bus.id)!.im - sSpec.get(bus.id)!.im);
-      expect(dq, `Q mismatch at bus ${bus.id}`).toBeLessThan(tolPu);
-    }
-  }
-}
-
-/**
- * Reference-quality gate (see header): buses whose STORED columns violate the
- * case's own equations by more than the threshold, with the worst magnitude.
- * Engine-independent by construction — only the Case and the stored columns
- * enter the computation.
- */
-function referenceQualityGate(
-  c: Case,
-  ref: Map<string, { vm: number; va: number }>,
-): Array<{ bus: string; worstMVA: number }> {
-  const vm = new Map([...ref].map(([id, r]) => [id, r.vm] as const));
-  const va = new Map([...ref].map(([id, r]) => [id, r.va] as const));
-  const sCalc = calculatedInjection(c, vm, va);
-  const sSpec = specifiedInjection(c);
-  const out: Array<{ bus: string; worstMVA: number }> = [];
-  for (const bus of c.buses) {
-    if (bus.type === "slack") continue; // P and Q both free at the slack
-    const dp = Math.abs(sCalc.get(bus.id)!.re - sSpec.get(bus.id)!.re);
-    // Q is free wherever generators can absorb it (PV lineage); binding at PQ.
-    const dq = bus.type === "pq" ? Math.abs(sCalc.get(bus.id)!.im - sSpec.get(bus.id)!.im) : 0;
-    const worstMVA = Math.max(dp, dq) * c.baseMVA;
-    if (worstMVA > GATE_MVA) out.push({ bus: bus.id, worstMVA });
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -240,54 +91,32 @@ describe("solveAcPf — IEEE parity against stored MATPOWER solutions", () => {
     it(`${name}: converges and matches the stored operating point`, () => {
       const source = fixtureText(name);
       const c = importMatpower(source);
-      const reference = storedSolution(source);
+      const v = checkAcParity(name, source, c);
 
       // Guard: a reference must be a solved point, not a flat start (see header).
-      const flat = [...reference.values()].every((r) => r.vm === 1 && r.va === 0);
-      expect(flat, `${name} stored VM/VA columns are flat — not a usable reference`).toBe(false);
-
-      const result = solveAcPf(c, { enforceQLimits: true });
-      expect(result.converged).toBe(true);
-
-      const slackId = c.buses.find((b) => b.type === "slack")!.id;
-      const computed = new Map(result.busVoltages.map((b) => [b.bus, b]));
-      const slackVaStored = reference.get(slackId)!.va;
-      const slackVaComputed = computed.get(slackId)!.vaDeg;
-
-      const gateExclusions = referenceQualityGate(c, reference);
-      const excluded = new Set(gateExclusions.map((e) => e.bus));
+      expect(v.flatReference, `${name} stored VM/VA columns are flat — not a usable reference`).toBe(false);
+      expect(v.converged).toBe(true);
       // A gate that silently ate the network would be a false green.
-      expect(excluded.size, `${name}: gate excluded too many buses`).toBeLessThanOrEqual(
-        Math.ceil(0.05 * c.buses.length),
-      );
-      for (const e of gateExclusions) {
+      expect(v.gateOverflow, `${name}: gate excluded too many buses (cap ${v.gateCap})`).toBe(false);
+      for (const e of v.gateExclusions) {
         console.log(
           `gate ${name}: bus ${e.bus} excluded — stored columns self-mismatch ` +
             `${e.worstMVA.toFixed(1)} MVA > ${GATE_MVA} MVA (reference defect, not solver disagreement)`,
         );
       }
-      let maxVmErr = 0;
-      let maxVaErr = 0;
-      for (const bus of c.buses) {
-        if (excluded.has(bus.id)) continue;
-        const got = computed.get(bus.id)!;
-        const want = reference.get(bus.id)!;
-        maxVmErr = Math.max(maxVmErr, Math.abs(got.vmPu - want.vm));
-        maxVaErr = Math.max(
-          maxVaErr,
-          Math.abs(got.vaDeg - slackVaComputed - (want.va - slackVaStored)),
-        );
-      }
       // Parity evidence for the report — always printed.
       console.log(
-        `parity ${name}: maxVmErr=${maxVmErr.toExponential(3)} pu, ` +
-          `maxVaErr=${maxVaErr.toExponential(3)} deg, iterations=${result.iterations}, ` +
-          `qLimitRounds=${result.qLimits!.rounds}, ` +
-          `qLimitedBuses=[${result.qLimits!.limitedBuses.join(", ")}]` +
-          (excluded.size > 0 ? `, excluded=[${[...excluded].join(", ")}]` : ""),
+        `parity ${name}: maxVmErr=${v.maxVmErrPu.toExponential(3)} pu, ` +
+          `maxVaErr=${v.maxVaErrDeg.toExponential(3)} deg, iterations=${v.iterations}, ` +
+          `qLimitRounds=${v.qLimitRounds}, ` +
+          `qLimitedBuses=[${v.qLimitedBuses.join(", ")}]` +
+          (v.gateExclusions.length > 0
+            ? `, excluded=[${v.gateExclusions.map((e) => e.bus).join(", ")}]`
+            : ""),
       );
-      expect(maxVmErr, `${name} max |VM| error (pu)`).toBeLessThanOrEqual(VM_TOL_PU);
-      expect(maxVaErr, `${name} max |VA| error (deg, slack-relative)`).toBeLessThanOrEqual(VA_TOL_DEG);
+      expect(v.maxVmErrPu, `${name} max |VM| error (pu)`).toBeLessThanOrEqual(v.vmTolPu);
+      expect(v.maxVaErrDeg, `${name} max |VA| error (deg, slack-relative)`).toBeLessThanOrEqual(v.vaTolDeg);
+      expect(v.pass).toBe(true);
     });
   }
 
@@ -303,9 +132,10 @@ describe("solveAcPf — IEEE parity against stored MATPOWER solutions", () => {
     it(`${name}: solution is self-consistent (independent dense re-check)`, () => {
       const c = importMatpower(fixtureText(name));
       for (const enforceQLimits of [false, true]) {
-        const result = solveAcPf(c, { enforceQLimits });
-        expect(result.converged).toBe(true);
-        assertSelfConsistent(c, result, 1e-6);
+        const v = checkAcSelfConsistency(name, c, enforceQLimits);
+        expect(v.converged).toBe(true);
+        expect(v.violations, `${name} enforceQLimits=${enforceQLimits}: dense P/Q mismatches`).toEqual([]);
+        expect(v.pass).toBe(true);
       }
     });
   }

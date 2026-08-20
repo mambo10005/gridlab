@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { importMatpower } from "@gridlab/io";
 import type { Case } from "@gridlab/schema";
 import { solveAcPf, solveDcPf } from "../src/index.js";
+import { checkDcDense, denseDcReference } from "../src/parity.js";
 
 /**
  * DC power-flow suite (W1-R5 / AC-5, Node stage; the browser stage re-runs it
@@ -146,89 +147,12 @@ function handCaseB(): Case {
 }
 
 // ---------------------------------------------------------------------------
-// Independent dense DC reference (test-only). Straight loops over the Case,
-// dense B', Gaussian elimination with partial pivoting — no code shared with
-// the engine (which goes through @gridlab/numerics CSR/LU).
+// The independent dense DC reference (straight loops, dense B', Gaussian
+// elimination — no code shared with the engine) was extracted VERBATIM to
+// ../src/parity.ts in S8, along with the checkDcDense verdict runner, so the
+// browser harness (e2e/) runs the exact same verification on the built
+// engine bundle. Conservation and plausibility below still consume it here.
 // ---------------------------------------------------------------------------
-
-function denseDcReference(c: Case): {
-  vaDegByBus: Map<string, number>;
-  pMWByBranch: Map<string, number>;
-  /** Net specified injection per bus, pu (gens - loads - gs shunts). */
-  pSpecPuByBus: Map<string, number>;
-} {
-  const n = c.buses.length;
-  const indexOf = new Map(c.buses.map((b, i) => [b.id, i] as const));
-
-  // Specified injections, pu: in-service gens minus loads minus gsMW shunts.
-  const p: number[] = new Array(n).fill(0);
-  for (const g of c.generators) {
-    if (g.status !== 1) continue;
-    p[indexOf.get(g.bus)!]! += g.pMW / c.baseMVA;
-  }
-  for (const l of c.loads) p[indexOf.get(l.bus)!]! -= l.pMW / c.baseMVA;
-  for (const s of c.shunts) p[indexOf.get(s.bus)!]! -= s.gsMW / c.baseMVA;
-  const pSpecPuByBus = new Map(c.buses.map((b, i) => [b.id, p[i]!] as const));
-
-  // Dense B' and the phase-shift equivalent injections.
-  const B: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
-  const rhs = p.slice();
-  for (const br of c.branches) {
-    if (br.status !== 1) continue;
-    const f = indexOf.get(br.from)!;
-    const t = indexOf.get(br.to)!;
-    const b = 1 / (br.x * (br.tapRatio ?? 1));
-    const s = ((br.phaseShiftDeg ?? 0) * Math.PI) / 180;
-    B[f]![f]! += b;
-    B[t]![t]! += b;
-    B[f]![t]! -= b;
-    B[t]![f]! -= b;
-    // f = b*(th_f - th_t - s): the constant term moves to the RHS.
-    rhs[f]! += b * s;
-    rhs[t]! -= b * s;
-  }
-
-  // Slack-reduced dense solve, Gaussian elimination with partial pivoting.
-  const slack = c.buses.findIndex((b) => b.type === "slack");
-  const keep = [...Array(n).keys()].filter((i) => i !== slack);
-  const m = keep.length;
-  const a: number[][] = keep.map((i) => [...keep.map((j) => B[i]![j]!), rhs[i]!]);
-  for (let k = 0; k < m; k++) {
-    let piv = k;
-    for (let r = k + 1; r < m; r++) {
-      if (Math.abs(a[r]![k]!) > Math.abs(a[piv]![k]!)) piv = r;
-    }
-    [a[k], a[piv]] = [a[piv]!, a[k]!];
-    expect(a[k]![k], "dense reference: singular B'").not.toBe(0);
-    for (let r = k + 1; r < m; r++) {
-      const factor = a[r]![k]! / a[k]![k]!;
-      for (let col = k; col <= m; col++) a[r]![col]! -= factor * a[k]![col]!;
-    }
-  }
-  const x = new Array<number>(m).fill(0);
-  for (let k = m - 1; k >= 0; k--) {
-    let sum = a[k]![m]!;
-    for (let col = k + 1; col < m; col++) sum -= a[k]![col]! * x[col]!;
-    x[k] = sum / a[k]![k]!;
-  }
-  const theta = new Array<number>(n).fill(0);
-  keep.forEach((i, k) => (theta[i] = x[k]!));
-
-  const vaDegByBus = new Map(c.buses.map((b, i) => [b.id, theta[i]! * DEG] as const));
-  const pMWByBranch = new Map<string, number>();
-  for (const br of c.branches) {
-    if (br.status !== 1) {
-      pMWByBranch.set(br.id, 0);
-      continue;
-    }
-    const f = indexOf.get(br.from)!;
-    const t = indexOf.get(br.to)!;
-    const b = 1 / (br.x * (br.tapRatio ?? 1));
-    const s = ((br.phaseShiftDeg ?? 0) * Math.PI) / 180;
-    pMWByBranch.set(br.id, b * (theta[f]! - theta[t]! - s) * c.baseMVA);
-  }
-  return { vaDegByBus, pMWByBranch, pSpecPuByBus };
-}
 
 // ---------------------------------------------------------------------------
 // 1. Hand-built cases, exact solutions (1e-12)
@@ -278,14 +202,16 @@ describe("solveDcPf — dense verification and conservation on IEEE fixtures", (
   for (const name of allFixtures) {
     it(`${name}: engine matches the in-test dense solve to 1e-10`, () => {
       const c = importMatpower(fixtureText(name));
-      const result = solveDcPf(c);
-      const dense = denseDcReference(c);
-      for (const { bus, vaDeg } of result.busAngles) {
-        expect(Math.abs(vaDeg - dense.vaDegByBus.get(bus)!), `angle at bus ${bus}`).toBeLessThan(1e-10);
-      }
-      for (const { branch, pMW } of result.branchFlows) {
-        expect(Math.abs(pMW - dense.pMWByBranch.get(branch)!), `flow on branch ${branch}`).toBeLessThan(1e-10);
-      }
+      const v = checkDcDense(name, c);
+      console.log(
+        `dc-dense ${name}: maxAngleErr=${v.maxAngleErrDeg.toExponential(3)} deg` +
+          (v.worstAngleBus !== null ? ` (bus ${v.worstAngleBus})` : "") +
+          `, maxFlowErr=${v.maxFlowErrMW.toExponential(3)} MW` +
+          (v.worstFlowBranch !== null ? ` (branch ${v.worstFlowBranch})` : ""),
+      );
+      expect(v.maxAngleErrDeg, `${name} max angle error vs dense (deg)`).toBeLessThan(v.tol);
+      expect(v.maxFlowErrMW, `${name} max flow error vs dense (MW)`).toBeLessThan(v.tol);
+      expect(v.pass).toBe(true);
     });
 
     it(`${name}: injections including slack pickup sum to zero (1e-8 pu)`, () => {

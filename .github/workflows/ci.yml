@@ -17,3 +17,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
       - run: pnpm -r test
+
+  # S8 (AC-4/AC-5 discharge): the same parity checks that pass in Node must
+  # pass on the BUILT engine bundle in a real Chromium via Playwright.
+  browser-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - run: pnpm --filter @gridlab/e2e exec playwright install --with-deps chromium
+      - run: pnpm --filter @gridlab/e2e e2e

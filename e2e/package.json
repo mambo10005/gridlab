@@ -1,0 +1,16 @@
+{
+  "name": "@gridlab/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@gridlab/engine-pf": "workspace:*",
+    "@gridlab/io": "workspace:*",
+    "@playwright/test": "^1.62.1",
+    "vite": "^7.0.0"
+  }
+}

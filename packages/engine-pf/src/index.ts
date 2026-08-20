@@ -9,4 +9,8 @@ export {
 
 export { solveDcPf } from "./solveDcPf.js";
 
+// Shared AC-4/AC-5 parity-check logic — consumed by the Node test suite and
+// the S8 browser harness (one implementation, two runtimes).
+export * as parity from "./parity.js";
+
 export const packageName = "@gridlab/engine-pf";
