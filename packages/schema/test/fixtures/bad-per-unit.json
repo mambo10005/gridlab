@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "baseMVA": 0,
+  "buses": [
+    {
+      "id": "b1",
+      "baseKV": 138,
+      "type": "slack",
+      "geo": {
+        "lat": 39.1,
+        "lon": -84.5
+      },
+      "zone": "z1"
+    },
+    {
+      "id": "b2",
+      "baseKV": 138,
+      "type": "pv",
+      "zone": "z1"
+    },
+    {
+      "id": "b3",
+      "baseKV": -69,
+      "type": "pq"
+    }
+  ],
+  "branches": [
+    {
+      "id": "l1",
+      "from": "b1",
+      "to": "b2",
+      "r": 0.01,
+      "x": 0.1,
+      "b": 0.02,
+      "ratingMVA": 250,
+      "status": 1
+    },
+    {
+      "id": "t1",
+      "from": "b2",
+      "to": "b3",
+      "r": 0.005,
+      "x": 0.05,
+      "b": 0,
+      "tapRatio": 1.05,
+      "phaseShiftDeg": 0,
+      "status": 1
+    }
+  ],
+  "generators": [
+    {
+      "id": "g1",
+      "bus": "b1",
+      "pMW": 50,
+      "qMVAr": 10,
+      "pMinMW": 0,
+      "pMaxMW": 200,
+      "qMinMVAr": -100,
+      "qMaxMVAr": 100,
+      "vSetpointPu": 1.04,
+      "status": 1
+    },
+    {
+      "id": "g2",
+      "bus": "b2",
+      "pMW": 30,
+      "qMVAr": 5,
+      "pMinMW": 0,
+      "pMaxMW": 100,
+      "qMinMVAr": -50,
+      "qMaxMVAr": 50,
+      "vSetpointPu": 1.02,
+      "status": 1
+    }
+  ],
+  "loads": [
+    {
+      "id": "d1",
+      "bus": "b3",
+      "pMW": 70,
+      "qMVAr": 20
+    }
+  ],
+  "storage": [
+    {
+      "id": "s1",
+      "bus": "b2",
+      "energyCapacityMWh": 40,
+      "powerCapacityMW": 10,
+      "chargeEfficiency": 0.95,
+      "dischargeEfficiency": 0.95,
+      "socInitial": 0.5
+    }
+  ],
+  "zones": [
+    {
+      "id": "z1",
+      "name": "North"
+    }
+  ]
+}
