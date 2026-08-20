@@ -33,7 +33,11 @@ importers:
 
   packages/engine-pf: {}
 
-  packages/io: {}
+  packages/io:
+    dependencies:
+      '@gridlab/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/numerics: {}
 
