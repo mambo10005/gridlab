@@ -1,0 +1,2 @@
+# Fixtures are verbatim upstream bytes (AC-7 provenance); never CRLF-smudge them.
+*.m -text
