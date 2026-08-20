@@ -17,6 +17,9 @@
   "loads": [
     { "id": "d1", "bus": "b3", "pMW": 70, "qMVAr": 20 }
   ],
+  "shunts": [
+    { "id": "sh1", "bus": "b3", "gsMW": 0, "bsMVAr": 19 }
+  ],
   "storage": [
     { "id": "s1", "bus": "b2", "energyCapacityMWh": 40, "powerCapacityMW": 10, "chargeEfficiency": 0.95, "dischargeEfficiency": 0.95, "socInitial": 0.5 }
   ],

@@ -31,7 +31,21 @@ importers:
         specifier: ^7.0.0
         version: 7.3.6
 
-  packages/engine-pf: {}
+  packages/engine-pf:
+    dependencies:
+      '@gridlab/numerics':
+        specifier: workspace:*
+        version: link:../numerics
+      '@gridlab/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@gridlab/solver-port':
+        specifier: workspace:*
+        version: link:../solver-port
+    devDependencies:
+      '@gridlab/io':
+        specifier: workspace:*
+        version: link:../io
 
   packages/io:
     dependencies:

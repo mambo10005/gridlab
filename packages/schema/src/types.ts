@@ -65,6 +65,20 @@ export interface Generator {
   // Cost fields reserved for W2 — deliberately not defined in v1.
 }
 
+/**
+ * Fixed bus shunt (MATPOWER GS/BS): power consumed/injected at V = 1.0 pu.
+ * Positive gsMW consumes active power; positive bsMVAr injects reactive power.
+ */
+export interface Shunt {
+  id: string;
+  /** Bus id of the connection point. */
+  bus: string;
+  /** Active power consumed at V = 1.0 pu, MW. */
+  gsMW: number;
+  /** Reactive power injected at V = 1.0 pu, MVAr. */
+  bsMVAr: number;
+}
+
 export interface Load {
   id: string;
   /** Bus id of the connection point. */
@@ -98,6 +112,7 @@ export interface Case {
   branches: Branch[];
   generators: Generator[];
   loads: Load[];
+  shunts: Shunt[];
   storage: Storage[];
   zones: Zone[];
 }

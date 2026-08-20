@@ -1,4 +1,4 @@
-import type { Branch, Bus, BusType, Case, Generator, Load, Status, Zone } from "@gridlab/schema";
+import type { Branch, Bus, BusType, Case, Generator, Load, Shunt, Status, Zone } from "@gridlab/schema";
 import { SCHEMA_VERSION } from "@gridlab/schema";
 
 /**
@@ -29,7 +29,7 @@ export class ImportError extends Error {
 }
 
 // MATPOWER case format v2 column indices (0-based), per caseformat.m.
-const BUS_I = 0, BUS_TYPE = 1, PD = 2, QD = 3, BASE_KV = 9, BUS_ZONE = 10;
+const BUS_I = 0, BUS_TYPE = 1, PD = 2, QD = 3, GS = 4, BS = 5, BASE_KV = 9, BUS_ZONE = 10;
 const GEN_BUS = 0, PG = 1, QG = 2, QMAX = 3, QMIN = 4, VG = 5, GEN_STATUS = 7, PMAX = 8, PMIN = 9;
 const F_BUS = 0, T_BUS = 1, BR_R = 2, BR_X = 3, BR_B = 4, RATE_A = 5, TAP = 8, SHIFT = 9, BR_STATUS = 10;
 
@@ -53,6 +53,7 @@ export function importMatpower(source: string): Case {
 
   const buses: Bus[] = [];
   const loads: Load[] = [];
+  const shunts: Shunt[] = [];
   const zoneIds = new Set<string>();
   for (const row of busRows) {
     const id = formatId(row[BUS_I] as number);
@@ -65,6 +66,13 @@ export function importMatpower(source: string): Case {
     const qMVAr = row[QD] as number;
     if (pMW !== 0 || qMVAr !== 0) {
       loads.push({ id: `load-${id}`, bus: id, pMW, qMVAr });
+    }
+
+    // Fixed bus shunt (GS/BS, MW/MVAr at V = 1.0 pu) — WA-10.
+    const gsMW = row[GS] as number;
+    const bsMVAr = row[BS] as number;
+    if (gsMW !== 0 || bsMVAr !== 0) {
+      shunts.push({ id: `shunt-${id}`, bus: id, gsMW, bsMVAr });
     }
   }
 
@@ -99,7 +107,7 @@ export function importMatpower(source: string): Case {
 
   const zones: Zone[] = [...zoneIds].map((id) => ({ id, name: `Zone ${id}` }));
 
-  return { schemaVersion: SCHEMA_VERSION, baseMVA, buses, branches, generators, loads, storage: [], zones };
+  return { schemaVersion: SCHEMA_VERSION, baseMVA, buses, branches, generators, loads, shunts, storage: [], zones };
 }
 
 function stripComments(source: string): string {

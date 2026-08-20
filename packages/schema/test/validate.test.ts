@@ -78,3 +78,31 @@ describe("validate — specific error content", () => {
     expect(codes).toContain("BAD_PER_UNIT");
   });
 });
+
+describe("validate — shunts (WA-10)", () => {
+  it("valid fixture carries a shunt and still validates", () => {
+    const c = loadCase("valid-small");
+    expect(c.shunts.length).toBeGreaterThanOrEqual(1);
+    expect(validate(c)).toEqual({ ok: true });
+  });
+
+  it("shunt referencing a missing bus -> DANGLING_REF", () => {
+    const c = loadCase("valid-small");
+    c.shunts.push({ id: "sh-bad", bus: "b99", gsMW: 0, bsMVAr: 5 });
+    const result = validate(c);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const dangling = result.errors.filter((e) => e.code === "DANGLING_REF");
+    expect(dangling.map((e) => e.message).join(" ")).toContain("b99");
+  });
+
+  it("duplicate shunt id -> DUPLICATE_ID", () => {
+    const c = loadCase("valid-small");
+    const first = c.shunts[0]!;
+    c.shunts.push({ ...first });
+    const result = validate(c);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.map((e) => e.code)).toContain("DUPLICATE_ID");
+  });
+});

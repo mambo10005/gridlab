@@ -35,7 +35,7 @@ const caseData: Case = {
 const request: SolveRequest<"pf.ac"> = {
   kind: "pf.ac",
   caseData,
-  params: { tolerance: 1e-8, maxIterations: 20 },
+  params: { tolerance: 1e-8, maxIterations: 20, enforceQLimits: true },
   jobId: "job-42",
 };
 

@@ -8,5 +8,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@gridlab/numerics": "workspace:*",
+    "@gridlab/schema": "workspace:*",
+    "@gridlab/solver-port": "workspace:*"
+  },
+  "devDependencies": {
+    "@gridlab/io": "workspace:*"
   }
 }

@@ -43,6 +43,7 @@ function checkUniqueIds(caseData: Case, errors: NamedError[]): void {
     ["branches", caseData.branches],
     ["generators", caseData.generators],
     ["loads", caseData.loads],
+    ["shunts", caseData.shunts],
     ["storage", caseData.storage],
     ["zones", caseData.zones],
   ];
@@ -98,6 +99,9 @@ function checkReferences(caseData: Case, busIds: Set<string>, errors: NamedError
   }
   for (const load of caseData.loads) {
     if (!busIds.has(load.bus)) errors.push(dangling("load", load.id, "bus", load.bus));
+  }
+  for (const shunt of caseData.shunts) {
+    if (!busIds.has(shunt.bus)) errors.push(dangling("shunt", shunt.id, "bus", shunt.bus));
   }
   for (const store of caseData.storage) {
     if (!busIds.has(store.bus)) errors.push(dangling("storage", store.id, "bus", store.bus));

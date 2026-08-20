@@ -36,6 +36,12 @@ export interface PfAcParams {
   tolerance?: number;
   /** Iteration cap before the engine reports non-convergence. Engine default applies when absent. */
   maxIterations?: number;
+  /**
+   * Generator Q-limit enforcement: outer-loop PV->PQ switching, the violated
+   * bus pinned at its aggregate limit (W1-R5 amended 2026-08-19). Default
+   * false — plain NR with PV buses held at setpoint regardless of Q.
+   */
+  enforceQLimits?: boolean;
 }
 
 /** DC power flow takes no tunable parameters in W1 (deliberate — not a placeholder). */
